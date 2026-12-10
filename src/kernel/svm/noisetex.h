@@ -95,6 +95,21 @@ ccl_device void noise_texture_1d(const float co,
     p += snoise_1d(p + random_float_offset(0.0f)) * distortion;
   }
 
+  if (color_is_needed && (NodeNoiseType)type == NODE_NOISE_FBM) {
+    /* Evaluate the value and both extra color channels in one shared octave loop; each
+     * channel's result is identical to a separate noise_fbm call. */
+    const float3 v = noise_fbm_3ch(p,
+                                   p + random_float_offset(1.0f),
+                                   p + random_float_offset(2.0f),
+                                   detail,
+                                   roughness,
+                                   lacunarity,
+                                   normalize);
+    *value = v.x;
+    *color = v;
+    return;
+  }
+
   *value = noise_select(p, detail, roughness, lacunarity, offset, gain, type, normalize);
   if (color_is_needed) {
     *color = make_float3(*value,
@@ -134,6 +149,21 @@ ccl_device void noise_texture_2d(const float2 co,
   if (distortion != 0.0f) {
     p += make_float2(snoise_2d(p + random_float2_offset(0.0f)) * distortion,
                      snoise_2d(p + random_float2_offset(1.0f)) * distortion);
+  }
+
+  if (color_is_needed && (NodeNoiseType)type == NODE_NOISE_FBM) {
+    /* Evaluate the value and both extra color channels in one shared octave loop; each
+     * channel's result is identical to a separate noise_fbm call. */
+    const float3 v = noise_fbm_3ch(p,
+                                   p + random_float2_offset(2.0f),
+                                   p + random_float2_offset(3.0f),
+                                   detail,
+                                   roughness,
+                                   lacunarity,
+                                   normalize);
+    *value = v.x;
+    *color = v;
+    return;
   }
 
   *value = noise_select(p, detail, roughness, lacunarity, offset, gain, type, normalize);
@@ -178,6 +208,21 @@ ccl_device void noise_texture_3d(const float3 co,
                      snoise_3d(p + random_float3_offset(2.0f)) * distortion);
   }
 
+  if (color_is_needed && (NodeNoiseType)type == NODE_NOISE_FBM) {
+    /* Evaluate the value and both extra color channels in one shared octave loop; each
+     * channel's result is identical to a separate noise_fbm call. */
+    const float3 v = noise_fbm_3ch(p,
+                                   p + random_float3_offset(3.0f),
+                                   p + random_float3_offset(4.0f),
+                                   detail,
+                                   roughness,
+                                   lacunarity,
+                                   normalize);
+    *value = v.x;
+    *color = v;
+    return;
+  }
+
   *value = noise_select(p, detail, roughness, lacunarity, offset, gain, type, normalize);
   if (color_is_needed) {
     *color = make_float3(*value,
@@ -219,6 +264,21 @@ ccl_device void noise_texture_4d(const float4 co,
                      snoise_4d(p + random_float4_offset(1.0f)) * distortion,
                      snoise_4d(p + random_float4_offset(2.0f)) * distortion,
                      snoise_4d(p + random_float4_offset(3.0f)) * distortion);
+  }
+
+  if (color_is_needed && (NodeNoiseType)type == NODE_NOISE_FBM) {
+    /* Evaluate the value and both extra color channels in one shared octave loop; each
+     * channel's result is identical to a separate noise_fbm call. */
+    const float3 v = noise_fbm_3ch(p,
+                                   p + random_float4_offset(4.0f),
+                                   p + random_float4_offset(5.0f),
+                                   detail,
+                                   roughness,
+                                   lacunarity,
+                                   normalize);
+    *value = v.x;
+    *color = v;
+    return;
   }
 
   *value = noise_select(p, detail, roughness, lacunarity, offset, gain, type, normalize);

@@ -85,6 +85,86 @@ ccl_device_noinline float noise_fbm(
   return normalize ? 0.5f * sum / maxamp + 0.5f : sum;
 }
 
+/* Signed noise overloaded on the point type, so the multi-channel fBM below can be written once
+ * for all dimensions. */
+
+ccl_device_inline float snoise(const float p)
+{
+  return snoise_1d(p);
+}
+
+ccl_device_inline float snoise(const float2 p)
+{
+  return snoise_2d(p);
+}
+
+ccl_device_inline float snoise(const float3 p)
+{
+  return snoise_3d(p);
+}
+
+ccl_device_inline float snoise(const float4 p)
+{
+  return snoise_4d(p);
+}
+
+/* Three-channel fBM: evaluates noise_fbm(p0), noise_fbm(p1) and noise_fbm(p2) in one octave
+ * loop so the position-independent bookkeeping (fscale, amp, maxamp, remainder and
+ * normalization terms) is computed once. Each channel's noise arguments, accumulation order and
+ * final expressions match noise_fbm() of the same point type exactly, so every result is
+ * bit-identical. */
+template<typename T>
+ccl_device_noinline float3 noise_fbm_3ch(const T p0,
+                                         const T p1,
+                                         const T p2,
+                                         const float detail,
+                                         const float roughness,
+                                         const float lacunarity,
+                                         bool normalize)
+{
+  float fscale = 1.0f;
+  float amp = 1.0f;
+  float maxamp = 0.0f;
+  float sum0 = 0.0f;
+  float sum1 = 0.0f;
+  float sum2 = 0.0f;
+
+  const int octaves = float_to_int(detail);
+  for (int i = 0; i <= octaves; i++) {
+    const float t0 = snoise(fscale * p0);
+    const float t1 = snoise(fscale * p1);
+    const float t2 = snoise(fscale * p2);
+    sum0 += t0 * amp;
+    sum1 += t1 * amp;
+    sum2 += t2 * amp;
+    maxamp += amp;
+    amp *= roughness;
+    fscale *= lacunarity;
+  }
+  const float rmd = detail - floorf(detail);
+  if (rmd != 0.0f) {
+    const float t0 = snoise(fscale * p0);
+    const float t1 = snoise(fscale * p1);
+    const float t2 = snoise(fscale * p2);
+    const float r0 = sum0 + t0 * amp;
+    const float r1 = sum1 + t1 * amp;
+    const float r2 = sum2 + t2 * amp;
+    if (normalize) {
+      const float maxamp2 = maxamp + amp;
+      return make_float3(mix(0.5f * sum0 / maxamp + 0.5f, 0.5f * r0 / maxamp2 + 0.5f, rmd),
+                         mix(0.5f * sum1 / maxamp + 0.5f, 0.5f * r1 / maxamp2 + 0.5f, rmd),
+                         mix(0.5f * sum2 / maxamp + 0.5f, 0.5f * r2 / maxamp2 + 0.5f, rmd));
+    }
+    return make_float3(mix(sum0, r0, rmd), mix(sum1, r1, rmd), mix(sum2, r2, rmd));
+  }
+  if (normalize) {
+    return make_float3(0.5f * sum0 / maxamp + 0.5f,
+                       0.5f * sum1 / maxamp + 0.5f,
+                       0.5f * sum2 / maxamp + 0.5f);
+  }
+  return make_float3(sum0, sum1, sum2);
+}
+
 ccl_device_noinline float noise_fbm(
     float4 p, const float detail, const float roughness, const float lacunarity, bool normalize)
 {
