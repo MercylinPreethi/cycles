@@ -108,7 +108,8 @@ ccl_device Spectrum camera_sample_perspective(KernelGlobals kg,
 
 #ifdef __RAY_DIFFERENTIALS__
     const float3 Dcenter = transform_direction(&cameratoworld, Pcamera);
-    const float3 Dcenter_normalized = normalize(Dcenter);
+    /* Without depth of field D is already normalize(transform_direction(Pcamera)). */
+    const float3 Dcenter_normalized = (aperturesize > 0.0f) ? normalize(Dcenter) : D;
 
     /* TODO: can this be optimized to give compact differentials directly? */
     ray->dP = differential_zero_compact();
