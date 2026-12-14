@@ -30,7 +30,8 @@ ccl_device uint tabulated_sobol_shuffled_sample_index(KernelGlobals kg,
                                                        hash_wang_seeded_uint(dimension, seed));
   sample = (sample & ~sample_mask) | (sample_shuffled & sample_mask);
 
-  return ((pattern_i * sample_count) + sample) % (sample_count * NUM_TAB_SOBOL_PATTERNS);
+  /* Both factors are powers of two, so the modulo is a mask. */
+  return ((pattern_i * sample_count) + sample) & ((sample_count * NUM_TAB_SOBOL_PATTERNS) - 1);
 }
 
 ccl_device float tabulated_sobol_sample_1D(KernelGlobals kg,
