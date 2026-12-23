@@ -94,6 +94,23 @@ ccl_device float voronoi_distance_bound(const T a,
   return 0.0f;
 }
 
+#ifndef __KERNEL_GPU__
+ccl_device_inline bool voronoi_can_prune(const ccl_private VoronoiParams &params)
+{
+  return params.metric == NODE_VORONOI_EUCLIDEAN && params.randomness >= 0.0f &&
+         params.randomness <= 1.0f;
+}
+
+ccl_device_inline void voronoi_axis_bounds(const float local,
+                                           const float randomness,
+                                           ccl_private float *bound)
+{
+  bound[0] = fmaxf(local + 1.0f - randomness, 0.0f);
+  bound[1] = fmaxf(local - randomness, 0.0f);
+  bound[2] = 1.0f - local;
+}
+#endif
+
 /* **** 1D Voronoi **** */
 
 ccl_device float4 voronoi_position(const float coord)
@@ -485,23 +502,58 @@ ccl_device VoronoiOutput voronoi_f1(const ccl_private VoronoiParams &params, con
   float minDistance = FLT_MAX;
   int3 targetOffset = make_int3(0);
   float3 targetPosition = make_float3(0.0f, 0.0f, 0.0f);
-  for (int k = -1; k <= 1; k++) {
-    for (int j = -1; j <= 1; j++) {
-      for (int i = -1; i <= 1; i++) {
-        const int3 cellOffset = make_int3(i, j, k);
-        const float3 pointPosition = make_float3(cellOffset) +
-                                     hash_int3_to_float3(cellPosition + cellOffset) *
-                                         params.randomness;
-        const float distanceToPoint = voronoi_distance_bound(pointPosition, localPosition, params);
-        if (distanceToPoint < minDistance) {
-          targetOffset = cellOffset;
-          minDistance = distanceToPoint;
-          targetPosition = pointPosition;
+#ifndef __KERNEL_GPU__
+  if (voronoi_can_prune(params)) {
+    float bound[3][3];
+    voronoi_axis_bounds(localPosition.x, params.randomness, bound[0]);
+    voronoi_axis_bounds(localPosition.y, params.randomness, bound[1]);
+    voronoi_axis_bounds(localPosition.z, params.randomness, bound[2]);
+    static const int visit_order[27] = {13, 4,  10, 12, 14, 16, 22, 1, 3, 5,  7,  9,  11, 15,
+                                        17, 19, 21, 23, 25, 0,  2,  6, 8, 18, 20, 24, 26};
+    int best = 27;
+    for (int n = 0; n < 27; n++) {
+      const int c = visit_order[n];
+      const int i = c % 3 - 1;
+      const int j = (c / 3) % 3 - 1;
+      const int k = c / 9 - 1;
+      const float lower_bound = sqr(bound[0][i + 1]) + sqr(bound[1][j + 1]) + sqr(bound[2][k + 1]);
+      if (lower_bound > minDistance * 1.001f + 1e-5f) {
+        continue;
+      }
+      const int3 cellOffset = make_int3(i, j, k);
+      const float3 pointPosition = make_float3(cellOffset) +
+                                   hash_int3_to_float3(cellPosition + cellOffset) *
+                                       params.randomness;
+      const float distanceToPoint = voronoi_distance_bound(pointPosition, localPosition, params);
+      if (distanceToPoint < minDistance || (distanceToPoint == minDistance && c < best)) {
+        best = c;
+        targetOffset = cellOffset;
+        minDistance = distanceToPoint;
+        targetPosition = pointPosition;
+      }
+    }
+  }
+  else
+#endif
+  {
+    for (int k = -1; k <= 1; k++) {
+      for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+          const int3 cellOffset = make_int3(i, j, k);
+          const float3 pointPosition = make_float3(cellOffset) +
+                                       hash_int3_to_float3(cellPosition + cellOffset) *
+                                           params.randomness;
+          const float distanceToPoint = voronoi_distance_bound(
+              pointPosition, localPosition, params);
+          if (distanceToPoint < minDistance) {
+            targetOffset = cellOffset;
+            minDistance = distanceToPoint;
+            targetPosition = pointPosition;
+          }
         }
       }
     }
   }
-
   VoronoiOutput octave;
   octave.distance = voronoi_distance(targetPosition, localPosition, params);
   octave.color = hash_int3_to_float3(cellPosition + targetOffset);
@@ -562,31 +614,76 @@ ccl_device VoronoiOutput voronoi_f2(const ccl_private VoronoiParams &params, con
   float3 positionF1 = make_float3(0.0f, 0.0f, 0.0f);
   int3 offsetF2 = make_int3(0);
   float3 positionF2 = make_float3(0.0f, 0.0f, 0.0f);
-  for (int k = -1; k <= 1; k++) {
-    for (int j = -1; j <= 1; j++) {
-      for (int i = -1; i <= 1; i++) {
-        const int3 cellOffset = make_int3(i, j, k);
-        const float3 pointPosition = make_float3(cellOffset) +
-                                     hash_int3_to_float3(cellPosition + cellOffset) *
-                                         params.randomness;
-        const float distanceToPoint = voronoi_distance(pointPosition, localPosition, params);
-        if (distanceToPoint < distanceF1) {
-          distanceF2 = distanceF1;
-          distanceF1 = distanceToPoint;
-          offsetF2 = offsetF1;
-          offsetF1 = cellOffset;
-          positionF2 = positionF1;
-          positionF1 = pointPosition;
-        }
-        else if (distanceToPoint < distanceF2) {
-          distanceF2 = distanceToPoint;
-          offsetF2 = cellOffset;
-          positionF2 = pointPosition;
+#ifndef __KERNEL_GPU__
+  if (voronoi_can_prune(params)) {
+    float bound[3][3];
+    voronoi_axis_bounds(localPosition.x, params.randomness, bound[0]);
+    voronoi_axis_bounds(localPosition.y, params.randomness, bound[1]);
+    voronoi_axis_bounds(localPosition.z, params.randomness, bound[2]);
+    static const int visit_order[27] = {13, 4,  10, 12, 14, 16, 22, 1, 3, 5,  7,  9,  11, 15,
+                                        17, 19, 21, 23, 25, 0,  2,  6, 8, 18, 20, 24, 26};
+    int orderF1 = 27;
+    int orderF2 = 27;
+    for (int n = 0; n < 27; n++) {
+      const int c = visit_order[n];
+      const int i = c % 3 - 1;
+      const int j = (c / 3) % 3 - 1;
+      const int k = c / 9 - 1;
+      const float lower_bound = sqr(bound[0][i + 1]) + sqr(bound[1][j + 1]) + sqr(bound[2][k + 1]);
+      if (lower_bound > distanceF2 * distanceF2 * 1.001f + 1e-5f) {
+        continue;
+      }
+      const int3 cellOffset = make_int3(i, j, k);
+      const float3 pointPosition = make_float3(cellOffset) +
+                                   hash_int3_to_float3(cellPosition + cellOffset) *
+                                       params.randomness;
+      const float distanceToPoint = voronoi_distance(pointPosition, localPosition, params);
+      if (distanceToPoint < distanceF1 || (distanceToPoint == distanceF1 && c < orderF1)) {
+        distanceF2 = distanceF1;
+        distanceF1 = distanceToPoint;
+        offsetF2 = offsetF1;
+        offsetF1 = cellOffset;
+        positionF2 = positionF1;
+        positionF1 = pointPosition;
+        orderF2 = orderF1;
+        orderF1 = c;
+      }
+      else if (distanceToPoint < distanceF2 || (distanceToPoint == distanceF2 && c < orderF2)) {
+        distanceF2 = distanceToPoint;
+        offsetF2 = cellOffset;
+        positionF2 = pointPosition;
+        orderF2 = c;
+      }
+    }
+  }
+  else
+#endif
+  {
+    for (int k = -1; k <= 1; k++) {
+      for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+          const int3 cellOffset = make_int3(i, j, k);
+          const float3 pointPosition = make_float3(cellOffset) +
+                                       hash_int3_to_float3(cellPosition + cellOffset) *
+                                           params.randomness;
+          const float distanceToPoint = voronoi_distance(pointPosition, localPosition, params);
+          if (distanceToPoint < distanceF1) {
+            distanceF2 = distanceF1;
+            distanceF1 = distanceToPoint;
+            offsetF2 = offsetF1;
+            offsetF1 = cellOffset;
+            positionF2 = positionF1;
+            positionF1 = pointPosition;
+          }
+          else if (distanceToPoint < distanceF2) {
+            distanceF2 = distanceToPoint;
+            offsetF2 = cellOffset;
+            positionF2 = pointPosition;
+          }
         }
       }
     }
   }
-
   VoronoiOutput octave;
   octave.distance = distanceF2;
   octave.color = hash_int3_to_float3(cellPosition + offsetF2);
@@ -709,26 +806,66 @@ ccl_device VoronoiOutput voronoi_f1(const ccl_private VoronoiParams &params, con
   float minDistance = FLT_MAX;
   int4 targetOffset = zero_int4();
   float4 targetPosition = zero_float4();
-  for (int u = -1; u <= 1; u++) {
-    for (int k = -1; k <= 1; k++) {
-      for (int j = -1; j <= 1; j++) {
-        for (int i = -1; i <= 1; i++) {
-          const int4 cellOffset = make_int4(i, j, k, u);
-          const float4 pointPosition = make_float4(cellOffset) +
-                                       hash_int4_to_float4(cellPosition + cellOffset) *
-                                           params.randomness;
-          const float distanceToPoint = voronoi_distance_bound(
-              pointPosition, localPosition, params);
-          if (distanceToPoint < minDistance) {
-            targetOffset = cellOffset;
-            minDistance = distanceToPoint;
-            targetPosition = pointPosition;
+#ifndef __KERNEL_GPU__
+  if (voronoi_can_prune(params)) {
+    float bound[4][3];
+    voronoi_axis_bounds(localPosition.x, params.randomness, bound[0]);
+    voronoi_axis_bounds(localPosition.y, params.randomness, bound[1]);
+    voronoi_axis_bounds(localPosition.z, params.randomness, bound[2]);
+    voronoi_axis_bounds(localPosition.w, params.randomness, bound[3]);
+    static const int visit_order[81] = {
+        40, 13, 31, 37, 39, 41, 43, 49, 67, 4,  10, 12, 14, 16, 22, 28, 30, 32, 34, 36, 38,
+        42, 44, 46, 48, 50, 52, 58, 64, 66, 68, 70, 76, 1,  3,  5,  7,  9,  11, 15, 17, 19,
+        21, 23, 25, 27, 29, 33, 35, 45, 47, 51, 53, 55, 57, 59, 61, 63, 65, 69, 71, 73, 75,
+        77, 79, 0,  2,  6,  8,  18, 20, 24, 26, 54, 56, 60, 62, 72, 74, 78, 80};
+    int best = 81;
+    for (int n = 0; n < 81; n++) {
+      const int c = visit_order[n];
+      const int i = c % 3 - 1;
+      const int j = (c / 3) % 3 - 1;
+      const int k = (c / 9) % 3 - 1;
+      const int u = c / 27 - 1;
+      const float lower_bound = sqr(bound[0][i + 1]) + sqr(bound[1][j + 1]) +
+                                sqr(bound[2][k + 1]) + sqr(bound[3][u + 1]);
+      if (lower_bound > minDistance * 1.001f + 1e-5f) {
+        continue;
+      }
+      const int4 cellOffset = make_int4(i, j, k, u);
+      const float4 pointPosition = make_float4(cellOffset) +
+                                   hash_int4_to_float4(cellPosition + cellOffset) *
+                                       params.randomness;
+      const float distanceToPoint = voronoi_distance_bound(pointPosition, localPosition, params);
+      if (distanceToPoint < minDistance || (distanceToPoint == minDistance && c < best)) {
+        best = c;
+        targetOffset = cellOffset;
+        minDistance = distanceToPoint;
+        targetPosition = pointPosition;
+      }
+    }
+  }
+  else
+#endif
+  {
+    for (int u = -1; u <= 1; u++) {
+      for (int k = -1; k <= 1; k++) {
+        for (int j = -1; j <= 1; j++) {
+          for (int i = -1; i <= 1; i++) {
+            const int4 cellOffset = make_int4(i, j, k, u);
+            const float4 pointPosition = make_float4(cellOffset) +
+                                         hash_int4_to_float4(cellPosition + cellOffset) *
+                                             params.randomness;
+            const float distanceToPoint = voronoi_distance_bound(
+                pointPosition, localPosition, params);
+            if (distanceToPoint < minDistance) {
+              targetOffset = cellOffset;
+              minDistance = distanceToPoint;
+              targetPosition = pointPosition;
+            }
           }
         }
       }
     }
   }
-
   VoronoiOutput octave;
   octave.distance = voronoi_distance(targetPosition, localPosition, params);
   octave.color = hash_int4_to_float3(cellPosition + targetOffset);
@@ -791,33 +928,84 @@ ccl_device VoronoiOutput voronoi_f2(const ccl_private VoronoiParams &params, con
   float4 positionF1 = zero_float4();
   int4 offsetF2 = zero_int4();
   float4 positionF2 = zero_float4();
-  for (int u = -1; u <= 1; u++) {
-    for (int k = -1; k <= 1; k++) {
-      for (int j = -1; j <= 1; j++) {
-        for (int i = -1; i <= 1; i++) {
-          const int4 cellOffset = make_int4(i, j, k, u);
-          const float4 pointPosition = make_float4(cellOffset) +
-                                       hash_int4_to_float4(cellPosition + cellOffset) *
-                                           params.randomness;
-          const float distanceToPoint = voronoi_distance(pointPosition, localPosition, params);
-          if (distanceToPoint < distanceF1) {
-            distanceF2 = distanceF1;
-            distanceF1 = distanceToPoint;
-            offsetF2 = offsetF1;
-            offsetF1 = cellOffset;
-            positionF2 = positionF1;
-            positionF1 = pointPosition;
-          }
-          else if (distanceToPoint < distanceF2) {
-            distanceF2 = distanceToPoint;
-            offsetF2 = cellOffset;
-            positionF2 = pointPosition;
+#ifndef __KERNEL_GPU__
+  if (voronoi_can_prune(params)) {
+    float bound[4][3];
+    voronoi_axis_bounds(localPosition.x, params.randomness, bound[0]);
+    voronoi_axis_bounds(localPosition.y, params.randomness, bound[1]);
+    voronoi_axis_bounds(localPosition.z, params.randomness, bound[2]);
+    voronoi_axis_bounds(localPosition.w, params.randomness, bound[3]);
+    static const int visit_order[81] = {
+        40, 13, 31, 37, 39, 41, 43, 49, 67, 4,  10, 12, 14, 16, 22, 28, 30, 32, 34, 36, 38,
+        42, 44, 46, 48, 50, 52, 58, 64, 66, 68, 70, 76, 1,  3,  5,  7,  9,  11, 15, 17, 19,
+        21, 23, 25, 27, 29, 33, 35, 45, 47, 51, 53, 55, 57, 59, 61, 63, 65, 69, 71, 73, 75,
+        77, 79, 0,  2,  6,  8,  18, 20, 24, 26, 54, 56, 60, 62, 72, 74, 78, 80};
+    int orderF1 = 81;
+    int orderF2 = 81;
+    for (int n = 0; n < 81; n++) {
+      const int c = visit_order[n];
+      const int i = c % 3 - 1;
+      const int j = (c / 3) % 3 - 1;
+      const int k = (c / 9) % 3 - 1;
+      const int u = c / 27 - 1;
+      const float lower_bound = sqr(bound[0][i + 1]) + sqr(bound[1][j + 1]) +
+                                sqr(bound[2][k + 1]) + sqr(bound[3][u + 1]);
+      if (lower_bound > distanceF2 * distanceF2 * 1.001f + 1e-5f) {
+        continue;
+      }
+      const int4 cellOffset = make_int4(i, j, k, u);
+      const float4 pointPosition = make_float4(cellOffset) +
+                                   hash_int4_to_float4(cellPosition + cellOffset) *
+                                       params.randomness;
+      const float distanceToPoint = voronoi_distance(pointPosition, localPosition, params);
+      if (distanceToPoint < distanceF1 || (distanceToPoint == distanceF1 && c < orderF1)) {
+        distanceF2 = distanceF1;
+        distanceF1 = distanceToPoint;
+        offsetF2 = offsetF1;
+        offsetF1 = cellOffset;
+        positionF2 = positionF1;
+        positionF1 = pointPosition;
+        orderF2 = orderF1;
+        orderF1 = c;
+      }
+      else if (distanceToPoint < distanceF2 || (distanceToPoint == distanceF2 && c < orderF2)) {
+        distanceF2 = distanceToPoint;
+        offsetF2 = cellOffset;
+        positionF2 = pointPosition;
+        orderF2 = c;
+      }
+    }
+  }
+  else
+#endif
+  {
+    for (int u = -1; u <= 1; u++) {
+      for (int k = -1; k <= 1; k++) {
+        for (int j = -1; j <= 1; j++) {
+          for (int i = -1; i <= 1; i++) {
+            const int4 cellOffset = make_int4(i, j, k, u);
+            const float4 pointPosition = make_float4(cellOffset) +
+                                         hash_int4_to_float4(cellPosition + cellOffset) *
+                                             params.randomness;
+            const float distanceToPoint = voronoi_distance(pointPosition, localPosition, params);
+            if (distanceToPoint < distanceF1) {
+              distanceF2 = distanceF1;
+              distanceF1 = distanceToPoint;
+              offsetF2 = offsetF1;
+              offsetF1 = cellOffset;
+              positionF2 = positionF1;
+              positionF1 = pointPosition;
+            }
+            else if (distanceToPoint < distanceF2) {
+              distanceF2 = distanceToPoint;
+              offsetF2 = cellOffset;
+              positionF2 = pointPosition;
+            }
           }
         }
       }
     }
   }
-
   VoronoiOutput octave;
   octave.distance = distanceF2;
   octave.color = hash_int4_to_float3(cellPosition + offsetF2);
