@@ -117,6 +117,7 @@ class Shader : public Node {
   bool has_displacement;
   bool has_surface_bssrdf;
   bool has_bump_from_surface;
+  bool has_derivatives;
   bool has_bump_from_displacement;
   bool has_bssrdf_bump;
   bool has_surface_spatial_varying;
