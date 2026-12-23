@@ -1229,6 +1229,12 @@ void SVMCompiler::compile(Shader *shader, array<int> &svm_nodes, const int index
   {
     const scoped_timer timer((summary != nullptr) ? &summary->time_generate_surface : nullptr);
     compile_type(shader, shader->graph.get(), SHADER_TYPE_SURFACE);
+    for (const ShaderNode *node : shader->graph->nodes) {
+      if (node->need_derivatives()) {
+        shader->has_derivatives = true;
+        break;
+      }
+    }
     /* only set jump offset if there's no bump shader, as the bump shader will fall thru to this
      * one if it exists */
     if (!has_bump_from_displacement) {

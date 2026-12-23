@@ -131,7 +131,18 @@ ccl_device_inline
   /* differentials */
   sd->dP = differential_transfer_compact(ray->dP, ray->D, ray->dD, sd->ray_length);
   sd->dI = differential_incoming_compact(ray->dD);
+#  ifdef __OSL__
   differential_dudv_compact(&sd->du, &sd->dv, sd->dPdu, sd->dPdv, sd->dP, sd->Ng);
+#  else
+  /* du and dv are only read by bump mapping and by nodes that need derivatives. */
+  if (sd->shader_flag & (SD_HAS_BUMP | SD_HAS_BSSRDF_BUMP | SD_HAS_DERIVATIVES)) {
+    differential_dudv_compact(&sd->du, &sd->dv, sd->dPdu, sd->dPdv, sd->dP, sd->Ng);
+  }
+  else {
+    sd->du = differential_zero();
+    sd->dv = differential_zero();
+  }
+#  endif
 #endif
 }
 

@@ -95,6 +95,7 @@ Shader::Shader() : Node(get_node_type())
   has_displacement = false;
   has_bump_from_displacement = false;
   has_bump_from_surface = false;
+  has_derivatives = false;
   has_bssrdf_bump = false;
   has_surface_spatial_varying = false;
   has_volume_spatial_varying = false;
@@ -579,6 +580,7 @@ void ShaderManager::device_update_pre(Device * /*device*/,
       shader->has_volume_attribute_dependency = false;
       shader->has_displacement = output->input("Displacement")->link != nullptr;
       shader->has_bump_from_surface = false;
+      shader->has_derivatives = false;
       shader->has_dispersion = false;
 
       /* Determine both properties. */
@@ -694,6 +696,9 @@ void ShaderManager::device_update_common(Device * /*device*/,
     }
     if (shader->has_bump_from_surface) {
       flag |= SD_HAS_BUMP_FROM_SURFACE;
+    }
+    if (shader->has_derivatives) {
+      flag |= SD_HAS_DERIVATIVES;
     }
     if (shader->get_displacement_method() != DISPLACE_BUMP) {
       flag |= SD_HAS_DISPLACEMENT;

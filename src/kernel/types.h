@@ -976,6 +976,8 @@ enum ShaderRuntimeFlag {
 
 /* Shader flags that are set after compiling the shaders. */
 enum ShaderDataFlag {
+  /* Shader has nodes that read ray differentials (du, dv) other than bump mapping. */
+  SD_HAS_DERIVATIVES = (1 << 11),
   /* If the shader is wavelength-dependent. */
   SD_REQUIRES_WAVELENGTH = (1 << 12),
   /* If Light Path Node is present in the shader graph. */
